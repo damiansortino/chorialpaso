@@ -840,6 +840,8 @@
         if (!raw) return JSON.parse(JSON.stringify(DEFAULT_CONFIG));
         const parsed = JSON.parse(raw);
         return Object.assign({}, DEFAULT_CONFIG, parsed, {
+          apiUrl: DEFAULT_CONFIG.apiUrl || parsed.apiUrl || "",
+          storeId: DEFAULT_CONFIG.storeId || parsed.storeId || "chori_al_paso",
           products: (Array.isArray(parsed.products) && parsed.products.length > 0)
             ? parsed.products
             : JSON.parse(JSON.stringify(DEFAULT_CONFIG.products))
@@ -995,13 +997,13 @@
     }
 
     let toastTimer = null;
-    function showToast(msg) {
+    function showToast(msg, durationMs) {
       const toast = document.getElementById("toast");
       const text = document.getElementById("toast-text");
       text.textContent = msg;
       toast.classList.remove("hidden");
       clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => toast.classList.add("hidden"), 2600);
+      toastTimer = setTimeout(() => toast.classList.add("hidden"), durationMs || (String(msg).includes("nube:") ? 6000 : 2800));
     }
 
     function copyText(text, successMsg) {
