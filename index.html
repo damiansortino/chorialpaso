@@ -477,6 +477,13 @@
               <p id="stat-unpaid-count" class="text-sm font-extrabold text-amber-900 mt-0.5">0 / 5</p>
             </div>
           </div>
+          <div class="flex items-center justify-between gap-2 pt-1">
+            <span class="text-[11px] text-stone-500">Listado de pedidos de la jornada actual</span>
+            <button type="button" id="clear-day-orders-btn" class="inline-flex items-center gap-1.5 text-[11px] font-bold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 px-3 py-1.5 rounded-xl transition">
+              <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
+              Nuevo día (borrar ventas)
+            </button>
+          </div>
           <div id="admin-orders-list" class="space-y-2.5"></div>
         </div>
 
@@ -1897,6 +1904,49 @@
       syncOperatorConfigToBackend().then(ok => {
         showToast(ok ? `${name} agregado y guardado en la nube ✓` : `${name} agregado localmente (tocá Guardar cambios)`);
       });
+    });
+
+    document.getElementById("clear-day-orders-btn").addEventListener("click", async () => {
+      if (!confirm("¿Seguro que querés borrar todas las ventas del día para iniciar una nueva jornada?\n\nEsto deja el listado en blanco y no modifica el saldo con el desarrollador.")) {
+        return;
+      }
+      const btn = document.getElementById("clear-day-orders-btn");
+      btn.disabled = true;
+      const prevHtml = btn.innerHTML;
+      btn.textContent = "Vaciando...";
+
+      if (config.apiUrl) {
+        try {
+          const res = await apiPost({
+            action: "clearDayOrders",
+            pin: activeOpPin || activeDevPin || config.operatorPin
+          });
+          if (!res || !res.ok) {
+            showToast((res && res.error) || "No se pudo borrar en la nube (actualizá Code.gs)");
+            btn.disabled = false;
+            btn.innerHTML = prevHtml;
+            if (window.lucide) lucide.createIcons();
+            return;
+          }
+          remoteUnpaidCount = 0;
+        } catch (err) {
+          showToast("Error de red al vaciar pedidos en la nube");
+          btn.disabled = false;
+          btn.innerHTML = prevHtml;
+          if (window.lucide) lucide.createIcons();
+          return;
+        }
+      }
+
+      orders = [];
+      remoteUnpaidCount = 0;
+      saveOrders(orders);
+      renderAdminOrders();
+      updateModeAndPaymentUI();
+      btn.disabled = false;
+      btn.innerHTML = prevHtml;
+      if (window.lucide) lucide.createIcons();
+      showToast("Nuevo día iniciado: ventas del día borradas ✓");
     });
 
     function renderAdminOrders() {
