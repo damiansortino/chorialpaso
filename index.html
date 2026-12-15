@@ -449,7 +449,11 @@
           <h3 class="text-base font-extrabold text-stone-900">Modo Operador</h3>
           <p class="text-[11px] text-stone-500 truncate">Gestioná pedidos, stock, portada y cobros.</p>
         </div>
-        <div class="flex items-center gap-2 shrink-0">
+        <div class="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+          <button id="toggle-delivery-enabled-btn" type="button" class="inline-flex items-center gap-1 text-[11px] font-extrabold px-2.5 py-1.5 rounded-full border transition">
+            <i data-lucide="bike" class="w-3.5 h-3.5"></i>
+            Delivery ON
+          </button>
           <button id="toggle-kiosk-open-btn" type="button" class="inline-flex items-center gap-1.5 text-[11px] font-extrabold px-3 py-1.5 rounded-full border transition">
             <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
             Kiosco Abierto
@@ -821,6 +825,7 @@
   "isOpen": true,
   "pickupAddress": "Esquina Plaza / Carrito al aire libre (confirmamos punto exacto al pedir)",
   "deliveryFee": 4000,
+  "deliveryEnabled": true,
   "markupPct": 2,
   "apiUrl": "https://script.google.com/macros/s/AKfycbx0JcfKeVjaGVTiZVUo1_u7kbaGpUB_WWAkeNhdnq_l9EAEIBbsfmpZyOSw--_FfBY/exec",
   "storeId": "chori_al_paso",
@@ -1095,7 +1100,7 @@
           ? "w-2 h-2 rounded-full bg-emerald-500 inline-block"
           : "w-2 h-2 rounded-full bg-red-500 inline-block";
       }
-      document.getElementById("delivery-fee-label").textContent = `Costo fijo ${formatARS(config.deliveryFee)}`;
+      document.getElementById("delivery-fee-label").textContent = (config.deliveryEnabled === false) ? "No disponible (solo retiro)" : `Costo fijo ${formatARS(config.deliveryFee)}`;
       document.getElementById("mode-delivery-fee-hint").textContent = `+${formatARS(config.deliveryFee)} envío`;
       document.getElementById("checkout-pickup-address").textContent = config.pickupAddress;
       document.getElementById("checkout-alias").textContent = config.paymentAlias;
@@ -1452,13 +1457,27 @@
     function updateModeAndPaymentUI() {
       const pickupBtn = document.getElementById("mode-pickup-btn");
       const deliveryBtn = document.getElementById("mode-delivery-btn");
+      const deliveryHint = document.getElementById("mode-delivery-fee-hint");
       const pickupInfo = document.getElementById("pickup-info-box");
       const deliveryFields = document.getElementById("delivery-fields");
       const deliveryRow = document.getElementById("summary-delivery-row");
 
+      const deliveryAllowed = config.deliveryEnabled !== false;
+      if (!deliveryAllowed) {
+        deliveryMode = "pickup";
+      }
+      deliveryBtn.disabled = !deliveryAllowed;
+      if (!deliveryAllowed && deliveryHint) {
+        deliveryHint.textContent = "No disponible";
+      } else if (deliveryHint) {
+        deliveryHint.textContent = `+${formatARS(config.deliveryFee)} envío`;
+      }
+
       if (deliveryMode === "pickup") {
         pickupBtn.className = "mode-btn border-2 border-orange-600 bg-orange-50 text-orange-900 rounded-xl p-2.5 text-left transition";
-        deliveryBtn.className = "mode-btn border-2 border-stone-200 bg-white text-stone-700 rounded-xl p-2.5 text-left transition";
+        deliveryBtn.className = deliveryAllowed
+          ? "mode-btn border-2 border-stone-200 bg-white text-stone-700 rounded-xl p-2.5 text-left transition"
+          : "mode-btn border-2 border-stone-200 bg-stone-100 text-stone-400 rounded-xl p-2.5 text-left opacity-60 cursor-not-allowed transition";
         pickupInfo.classList.remove("hidden");
         deliveryFields.classList.add("hidden");
         deliveryRow.classList.add("hidden");
@@ -1520,6 +1539,10 @@
       updateModeAndPaymentUI();
     });
     document.getElementById("mode-delivery-btn").addEventListener("click", () => {
+      if (config.deliveryEnabled === false) {
+        showToast("El envío a domicilio no está disponible en este momento");
+        return;
+      }
       deliveryMode = "delivery";
       updateModeAndPaymentUI();
     });
@@ -2296,6 +2319,7 @@
       unlockAudioCtx();
       updateSoundButtonUI();
       updateKioskOpenButtonUI();
+      updateDeliveryEnabledButtonUI();
       refreshAdminMediaPreviews();
       renderAdminProducts();
       renderAdminOrders();
@@ -2316,6 +2340,37 @@
     document.getElementById("refresh-orders-btn").addEventListener("click", () => {
       unlockAudioCtx();
       fetchLatestOrdersFromCloud(true);
+    });
+
+    function updateDeliveryEnabledButtonUI() {
+      const btn = document.getElementById("toggle-delivery-enabled-btn");
+      if (!btn) return;
+      const on = config.deliveryEnabled !== false;
+      if (on) {
+        btn.className = "inline-flex items-center gap-1 text-[11px] font-extrabold px-2.5 py-1.5 rounded-full border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 transition";
+        btn.innerHTML = '<i data-lucide="bike" class="w-3.5 h-3.5"></i> Delivery ON';
+        btn.title = "Tocá para desactivar el envío a domicilio";
+      } else {
+        btn.className = "inline-flex items-center gap-1 text-[11px] font-extrabold px-2.5 py-1.5 rounded-full border border-stone-300 bg-stone-100 text-stone-600 hover:bg-stone-200 transition";
+        btn.innerHTML = '<i data-lucide="bike" class="w-3.5 h-3.5"></i> Delivery OFF';
+        btn.title = "Tocá para activar el envío a domicilio";
+      }
+      if (window.lucide) lucide.createIcons();
+    }
+
+    document.getElementById("toggle-delivery-enabled-btn").addEventListener("click", async () => {
+      config.deliveryEnabled = (config.deliveryEnabled === false);
+      updateDeliveryEnabledButtonUI();
+      saveConfig(config);
+      renderHeaderAndInfo();
+      updateModeAndPaymentUI();
+      renderCartView();
+      if (window.lucide) lucide.createIcons();
+      const ok = await syncOperatorConfigToBackend();
+      const msg = config.deliveryEnabled
+        ? (ok ? "Delivery activado en la nube ✓" : "Delivery activado localmente")
+        : (ok ? "Delivery desactivado (solo retiro) ✓" : "Delivery desactivado localmente");
+      showToast(msg);
     });
 
     function updateKioskOpenButtonUI() {
@@ -2540,6 +2595,7 @@
         isOpen: config.isOpen,
         pickupAddress: config.pickupAddress,
         deliveryFee: config.deliveryFee,
+        deliveryEnabled: config.deliveryEnabled !== false,
         maxUnpaidOrders: config.maxUnpaidOrders,
         paymentAlias: config.paymentAlias,
         paymentHolder: config.paymentHolder,
