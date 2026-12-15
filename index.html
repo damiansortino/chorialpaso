@@ -1139,7 +1139,7 @@
             unitPrice: getRetailPrice(p),
             unitProfit: getUnitProfit(p),
             qty: 1,
-            toppings: [p.toppings[0]],
+            toppings: getDefaultToppings(p),
             notes: ""
           });
           const countForType = cart.filter(i => i.productId === p.id).length;
@@ -1173,7 +1173,7 @@
       const editItem = editUid ? cart.find(i => i.uid === editUid) : null;
 
       modalQty = 1;
-      modalSelectedToppings = new Set(editItem ? editItem.toppings : [product.toppings[0]]);
+      modalSelectedToppings = new Set(editItem ? editItem.toppings : getDefaultToppings(product));
 
       const unitNumber = editItem
         ? cart.filter(i => i.productId === productId).findIndex(i => i.uid === editUid) + 1
@@ -1193,6 +1193,12 @@
       updateModalAddButton(product);
       document.getElementById("item-modal").classList.remove("hidden");
       if (window.lucide) lucide.createIcons();
+    }
+
+    function getDefaultToppings(product) {
+      const list = (product && Array.isArray(product.toppings)) ? product.toppings : [];
+      if (list.length <= 1) return list.slice();
+      return list.slice(0, -1);
     }
 
     function renderModalToppings(product) {
