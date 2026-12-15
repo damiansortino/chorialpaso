@@ -477,8 +477,17 @@
               <p id="stat-unpaid-count" class="text-sm font-extrabold text-amber-900 mt-0.5">0 / 5</p>
             </div>
           </div>
-          <div class="flex items-center justify-between gap-2 pt-1">
-            <span class="text-[11px] text-stone-500">Listado de pedidos de la jornada actual</span>
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <div class="flex items-center gap-1.5">
+              <button type="button" id="refresh-orders-btn" class="inline-flex items-center gap-1.5 text-[11px] font-bold text-stone-700 bg-stone-100 hover:bg-stone-200 border border-stone-200 px-3 py-1.5 rounded-xl transition">
+                <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+                Actualizar
+              </button>
+              <button type="button" id="toggle-sound-btn" class="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2.5 py-1.5 rounded-xl transition" title="Avisar con timbre cuando entra un pedido nuevo">
+                <i data-lucide="bell" class="w-3.5 h-3.5"></i>
+                Timbre ON
+              </button>
+            </div>
             <button type="button" id="clear-day-orders-btn" class="inline-flex items-center gap-1.5 text-[11px] font-bold text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 px-3 py-1.5 rounded-xl transition">
               <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
               Nuevo día (borrar ventas)
@@ -2102,6 +2111,111 @@
       }
     }
 
+    let orderSoundEnabled = true;
+    let ordersPollTimer = null;
+    let knownOrderIds = new Set();
+    let sharedAudioCtx = null;
+
+    function unlockAudioCtx() {
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return null;
+        if (!sharedAudioCtx) sharedAudioCtx = new AC();
+        if (sharedAudioCtx.state === "suspended") sharedAudioCtx.resume();
+        return sharedAudioCtx;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function playNewOrderChime() {
+      if (!orderSoundEnabled) return;
+      const ctx = unlockAudioCtx();
+      if (!ctx) return;
+      try {
+        const now = ctx.currentTime;
+        const notes = [880, 1174.66]; // La5 -> Re6 (campana suave)
+        notes.forEach((freq, idx) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = "triangle";
+          osc.frequency.setValueAtTime(freq, now + idx * 0.14);
+          gain.gain.setValueAtTime(0.001, now + idx * 0.14);
+          gain.gain.exponentialRampToValueAtTime(0.22, now + idx * 0.14 + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.14 + 0.45);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now + idx * 0.14);
+          osc.stop(now + idx * 0.14 + 0.46);
+        });
+      } catch (e) {}
+    }
+
+    function updateSoundButtonUI() {
+      const btn = document.getElementById("toggle-sound-btn");
+      if (!btn) return;
+      if (orderSoundEnabled) {
+        btn.className = "inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2.5 py-1.5 rounded-xl transition";
+        btn.innerHTML = '<i data-lucide="bell" class="w-3.5 h-3.5"></i> Timbre ON';
+      } else {
+        btn.className = "inline-flex items-center gap-1.5 text-[11px] font-bold text-stone-500 bg-stone-100 hover:bg-stone-200 border border-stone-200 px-2.5 py-1.5 rounded-xl transition";
+        btn.innerHTML = '<i data-lucide="bell-off" class="w-3.5 h-3.5"></i> Timbre OFF';
+      }
+      if (window.lucide) lucide.createIcons();
+    }
+
+    async function fetchLatestOrdersFromCloud(isManual) {
+      if (!config.apiUrl) {
+        if (isManual) showToast("Sin conexión al servidor configurada");
+        return;
+      }
+      const btn = document.getElementById("refresh-orders-btn");
+      if (isManual && btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i data-lucide="refresh-cw" class="w-3.5 h-3.5 animate-spin"></i> Actualizando...';
+        if (window.lucide) lucide.createIcons();
+      }
+      try {
+        const res = await apiPost({
+          action: "getOrders",
+          pin: activeOpPin || activeDevPin || config.operatorPin
+        });
+        if (res && res.ok && Array.isArray(res.orders)) {
+          const incoming = res.orders;
+          const newOnes = incoming.filter(o => !knownOrderIds.has(o.id));
+          incoming.forEach(o => knownOrderIds.add(o.id));
+          orders = incoming;
+          remoteUnpaidCount = orders.filter(o => o.status !== "Eliminado" && !o.paid).length;
+          saveOrders(orders);
+          renderAdminOrders();
+          updateModeAndPaymentUI();
+          if (newOnes.length > 0) {
+            playNewOrderChime();
+            showToast(newOnes.length === 1 ? "🔔 ¡Nuevo pedido recibido!" : `🔔 ¡${newOnes.length} pedidos nuevos!`, 4500);
+          } else if (isManual) {
+            showToast("Pedidos actualizados ✓");
+          }
+        } else if (isManual) {
+          showToast((res && res.error) || "No se pudo actualizar");
+        }
+      } catch (e) {
+        if (isManual) showToast("Error de red al actualizar pedidos");
+      } finally {
+        if (isManual && btn) {
+          btn.disabled = false;
+          btn.innerHTML = '<i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> Actualizar';
+          if (window.lucide) lucide.createIcons();
+        }
+      }
+    }
+
+    function stopOrdersPolling() {
+      if (ordersPollTimer) {
+        clearInterval(ordersPollTimer);
+        ordersPollTimer = null;
+      }
+    }
+
     function openOperatorModal() {
       document.getElementById("cfg-delivery-fee").value = config.deliveryFee;
       document.getElementById("cfg-whatsapp").value = config.whatsappNumber;
@@ -2111,6 +2225,9 @@
       document.getElementById("cfg-pickup-addr").value = config.pickupAddress;
       document.getElementById("cfg-max-unpaid").value = config.maxUnpaidOrders ?? 5;
 
+      knownOrderIds = new Set((orders || []).map(o => o.id));
+      unlockAudioCtx();
+      updateSoundButtonUI();
       refreshAdminMediaPreviews();
       renderAdminProducts();
       renderAdminOrders();
@@ -2119,10 +2236,35 @@
       setAdminTab("orders");
       document.getElementById("admin-modal").classList.remove("hidden");
       if (window.lucide) lucide.createIcons();
+
+      stopOrdersPolling();
+      ordersPollTimer = setInterval(() => {
+        if (!document.getElementById("admin-modal").classList.contains("hidden")) {
+          fetchLatestOrdersFromCloud(false);
+        }
+      }, 12000);
     }
+
+    document.getElementById("refresh-orders-btn").addEventListener("click", () => {
+      unlockAudioCtx();
+      fetchLatestOrdersFromCloud(true);
+    });
+
+    document.getElementById("toggle-sound-btn").addEventListener("click", () => {
+      orderSoundEnabled = !orderSoundEnabled;
+      updateSoundButtonUI();
+      if (orderSoundEnabled) {
+        unlockAudioCtx();
+        playNewOrderChime();
+        showToast("Timbre de pedidos activado 🔔");
+      } else {
+        showToast("Timbre silenciado");
+      }
+    });
 
     document.getElementById("open-admin-btn").addEventListener("click", () => openAuthModal("operator"));
     document.getElementById("close-admin-modal").addEventListener("click", () => {
+      stopOrdersPolling();
       document.getElementById("admin-modal").classList.add("hidden");
     });
 
@@ -2350,6 +2492,7 @@
       if (window.lucide) lucide.createIcons();
       btn.disabled = false;
       btn.textContent = prevText;
+      stopOrdersPolling();
       document.getElementById("admin-modal").classList.add("hidden");
       showToast(cloudSaved ? "Cambios guardados en la nube ✓" : ("Guardado local (nube: " + (lastCloudSyncError || "error") + ")"));
     });
